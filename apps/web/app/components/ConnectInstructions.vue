@@ -32,12 +32,12 @@ provide(TOKEN_FIELD, {
   generate: () => emit('generate'),
 })
 
-// The sign-in steps for Claude.ai, ChatGPT and grok.com are restated in
+// The sign-in steps for Claude.ai, ChatGPT, grok.com and Gemini are restated in
 // server/utils/agent-setup-prompt.ts, which a chat app relays to the user:
 // change both.
 
 /** Assistants that connect from their own servers, so a local app URL is out of their reach. */
-const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grokCom', 'grok', 'muse', 'dots'])
+const CONNECTS_REMOTELY: ReadonlySet<ConnectAgent> = new Set(['claude', 'chatgpt', 'grokCom', 'gemini', 'grok', 'muse', 'dots'])
 
 const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
 
@@ -45,7 +45,8 @@ const { origin, connectorUrl, bearerUrl: bearerUrlFor } = useConnectorUrl()
  * Whether clients can sign in instead of using a token (#413). When they can,
  * the assistants verified against our OAuth flow — Claude.ai, ChatGPT, Claude
  * Code, Cursor, Codex, Grok — lead with signing in, and their token steps sit closed under
- * "Not working? …". Grok Bot, Meta Muse and Grok CLI stay token-only until
+ * "Not working? …". Gemini signs in only, so it has no token steps
+ * (SIGN_IN_ONLY_AGENTS). Grok Bot, Meta Muse and Grok CLI stay token-only until
  * someone has seen them sign in.
  *
  * Signing in ends on our consent page, which collects this connection's row
@@ -157,7 +158,7 @@ const museMessage = computed(() => [
 ].join('\n'))
 
 /**
- * Claude.ai, ChatGPT (and its dots), Grok, Grok Bot and Muse connect from their own servers, so an
+ * Claude.ai, ChatGPT (and its dots), Grok, Gemini, Grok Bot and Muse connect from their own servers, so an
  * app URL on this machine or a private network is unreachable for them. Worth
  * saying, since the failure there is a vague "couldn't connect".
  */
@@ -274,6 +275,39 @@ const localOrigin = computed(() => {
           <li>Click <strong class="font-semibold">Add MCP</strong>.</li>
         </ol>
       </TokenFallback>
+    </div>
+
+    <div v-else-if="agent === 'gemini'" class="min-w-0 space-y-3">
+      <p class="rounded-md border bg-muted/40 p-3 text-sm">
+        <strong class="font-semibold">Use a personal Google account.</strong> Google doesn't offer
+        custom connectors to work or school accounts (Google Workspace or Education), so the
+        <strong class="font-semibold">+ Custom</strong> button may be missing there.
+      </p>
+      <ol class="list-decimal space-y-3 pl-5 text-sm marker:text-muted-foreground">
+        <li>
+          In a browser (not the mobile app), open
+          <a
+            href="https://gemini.google.com/customize/connectors"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="underline underline-offset-2"
+          >gemini.google.com/customize/connectors</a>.
+        </li>
+        <li>Click <strong class="font-semibold">+ Custom</strong>.</li>
+        <li>
+          <p class="mb-2">
+            Paste this as the MCP server URL. Leave any client ID and secret empty, and if it
+            asks for a name, use <strong class="font-semibold">{{ kindCopy.name }}</strong>.
+          </p>
+          <CopyableSnippet :value="bearerUrl" aria-label="Copy connector URL" />
+        </li>
+        <li>Continue until a page on this app opens. Sign in if asked and click <strong class="font-semibold">Allow access</strong>.</li>
+        <li>In a chat, type <code class="font-mono">@</code> and pick it. It works in the mobile app too.</li>
+      </ol>
+      <p class="text-xs text-muted-foreground">
+        Google also requires you to be 18 or over, in the US, and using Gemini in English with
+        <strong class="font-semibold">History</strong> on.
+      </p>
     </div>
 
     <div v-else-if="agent === 'grok'" class="min-w-0 space-y-3">

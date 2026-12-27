@@ -45,6 +45,13 @@
      Plugins → Browse Directory → Add → Add Custom MCP Server, the URL, OAuth.
    - **Grok** (grok.com): your profile → Connect Apps → Add a custom connector
      at the bottom of the list, the URL, Headers left empty, Add MCP.
+   - **Gemini**: <https://gemini.google.com/customize/connectors> in a browser
+     → + Custom, the URL. **Personal Google accounts only**: Google doesn't
+     offer custom connectors to work or school accounts (Workspace or
+     Education), so + Custom may be missing there. Google also requires you to
+     be 18 or over, in the US, and using Gemini in English with History on.
+     Sign-in only: there are no token steps, and Gemini isn't listed while
+     sign-in is off.
    - **Claude Code**: `claude mcp add --transport http <name> <app-url>/mcp/<connection id>`,
      then `/mcp` → Authenticate.
    - **Codex**: `codex mcp add <name> --url <app-url>/mcp/<connection id>`
@@ -64,7 +71,7 @@
    An agent that can change its own settings (Claude Code, Codex, Cursor)
    shows you the command it is about to run (its own `mcp add`, or an entry in
    its MCP config file), runs it, and you approve access in the browser as
-   above. A chat app (Claude, ChatGPT, Grok) can't add a connector itself, so
+   above. A chat app (Claude, ChatGPT, Grok, Gemini) can't add a connector itself, so
    it tells you where to click, with the URL filled in. The page holds no
    token and has the agent install nothing else.
 

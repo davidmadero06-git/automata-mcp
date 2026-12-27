@@ -19,8 +19,8 @@ import type { InstanceKind } from '#shared/connection'
  *   domain, would let anyone write instructions in our name.
  * - The agent runs only its own `mcp add` command or edits its own MCP config:
  *   no package installs, no scripts. Every command is shown to the user first.
- * - Chat apps (Claude.ai, ChatGPT, grok.com) cannot add connectors themselves,
- *   so they relay click-through steps. Those restate ConnectInstructions.vue's
+ * - Chat apps (Claude.ai, ChatGPT, grok.com, Gemini) cannot add connectors
+ *   themselves, so they relay click-through steps. Those restate ConnectInstructions.vue's
  *   sign-in steps: change both.
  * - Server names come from `connectorServerName`, the dialog's own rule, and
  *   the page never replaces an existing server: one organization holds
@@ -142,13 +142,14 @@ export function agentSetupPrompt(input: AgentSetupInput): string {
     '',
     `Add a remote MCP server named \`${name}\` at \`${url}\` with OAuth sign-in and no headers, then tell the user how your client starts the sign-in.`,
     '',
-    '### Chat apps (Claude.ai, Claude Desktop, ChatGPT, Grok)',
+    '### Chat apps (Claude.ai, Claude Desktop, ChatGPT, Grok, Gemini)',
     '',
     'You cannot add a connector from inside a chat. Give the user the steps for the app they are using, with the URL as written here:',
     '',
     `- **Claude.ai or Claude Desktop:** click your profile at the bottom left → **Settings** → **Plugins** → **Find and add more plugins** → **Add → Add custom connector**. Paste \`${url}\` as the Server URL and name it **${name}** on the next step.`,
     `- **ChatGPT** (chatgpt.com, not the mobile app): click your profile at the bottom left → **Settings** → **Plugins** → **Browse Directory** → **Add → Add Custom MCP Server**. Name it **${name}**, paste \`${url}\` as the server URL, set authentication to **OAuth**, tick **I understand and want to continue**, then **Create as a plugin**. In a new chat, type \`@\` and pick the plugin.`,
     `- **Grok** (grok.com): click your profile → **Connect Apps** → **Add a custom connector** at the bottom of the list. Name it **${name}**, paste \`${url}\` as the Server URL, leave **Headers** empty, and click **Add MCP**.`,
+    `- **Gemini** (gemini.google.com, not the mobile app): open https://gemini.google.com/customize/connectors → **+ Custom**. Paste \`${url}\` as the MCP server URL, leave any client ID and secret empty, name it **${name}** if asked, and continue to the sign-in. If **+ Custom** is missing, they are probably on a work or school Google account (Workspace or Education), where Google doesn't offer custom connectors: tell them to use a personal Google account.`,
     '',
     connection
       ? `If their app is not listed, or a step does not match what they see, send them to ${origin}/instances/${connection}: **Connect an AI** there shows each app's steps.`

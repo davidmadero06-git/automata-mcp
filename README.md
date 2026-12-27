@@ -72,7 +72,7 @@ own URL, to start an n8n, Zapier or Make workflow: see [Webhooks](docs/webhooks.
 The PostgreSQL MCP server, WhatsApp MCP server, Telegram MCP server and email
 MCP server work with Claude, ChatGPT, Cursor and any other AI client or agent
 that supports custom (remote) MCP connectors over streamable HTTP. Claude,
-ChatGPT, Grok, Claude Code, Codex and Cursor sign in with OAuth, so no token is
+ChatGPT, Grok, Gemini, Claude Code, Codex and Cursor sign in with OAuth, so no token is
 copied; the rest use a connector token. These have step-by-step guides:
 
 - **Claude** (Claude.ai, Claude Desktop, Claude Code):
@@ -384,6 +384,9 @@ built from it. See [Self-hosting](docs/self-hosting.md).
    - **Grok** (grok.com): your profile → **Connect Apps**, scroll to the bottom
      of the list → **Add a custom connector**, paste the URL, leave **Headers**
      empty, **Add MCP**, then **Allow access**.
+   - **Gemini:** <https://gemini.google.com/customize/connectors> → **+ Custom**,
+     paste the URL, then **Allow access**. Needs a personal Google account: the
+     button may be missing on work or school ones (Workspace, Education).
    - **Claude Code:** `claude mcp add --transport http <name> <app-url>/mcp/<connection id>`,
      then `/mcp` → **Authenticate**.
    - **Codex:** `codex mcp add <name> --url <app-url>/mcp/<connection id>`; the

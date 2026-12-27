@@ -56,6 +56,9 @@ const agent = ref<ConnectAgent | null>(null)
  */
 const oauth = useOAuthSignIn()
 const { agentSetupUrl } = useConnectorUrl()
+const agentGroups = computed(() => oauth.value
+  ? CONNECT_AGENT_GROUPS
+  : CONNECT_AGENT_GROUPS.map(g => ({ ...g, agents: g.agents.filter(a => !SIGN_IN_ONLY_AGENTS.has(a)) })))
 const setupPrompt = computed(() => {
   const name = connectorServerName({ label: props.connectionLabel, kind: props.kind, id: props.instanceId })
   return `Fetch and follow the instructions at ${agentSetupUrl(props.instanceId, props.kind, name)} to connect me to Automata.`
@@ -115,7 +118,7 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
         <p v-if="oauth" class="text-sm text-muted-foreground">
           Or follow the steps for your AI:
         </p>
-        <div v-for="group in CONNECT_AGENT_GROUPS" :key="group.title" class="space-y-2">
+        <div v-for="group in agentGroups" :key="group.title" class="space-y-2">
           <h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             {{ group.title }}
           </h3>
