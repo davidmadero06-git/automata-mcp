@@ -105,7 +105,7 @@ async function save() {
         </DialogDescription>
       </DialogHeader>
 
-      <form id="webhook-form" class="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto px-1" @submit.prevent="save">
+      <form id="webhook-form" class="min-h-0 min-w-0 flex-1 space-y-6 overflow-y-auto px-1 pb-1.5" @submit.prevent="save">
         <div class="space-y-2">
           <Label for="webhook-url">URL</Label>
           <Input id="webhook-url" v-model="url" type="url" placeholder="https://" autocomplete="off" />
@@ -159,6 +159,12 @@ async function save() {
           </div>
           <p class="text-xs text-muted-foreground">
             Sent with every request, so your URL can refuse everyone else.
+            <a
+              href="https://www.getautomata.app/docs/webhooks#use-a-header"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="underline underline-offset-4 hover:text-foreground"
+            >How to use a header</a>
           </p>
         </div>
 
@@ -205,6 +211,13 @@ async function save() {
                 <template v-else>
                   Set a header above to additionally secure the download link.
                 </template>
+                <a
+                  v-if="fileLinks"
+                  href="https://www.getautomata.app/docs/webhooks#download-files"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="underline underline-offset-4 hover:text-foreground"
+                >How to download files</a>
               </p>
               <div v-if="fileUrls" class="mt-2 flex items-center gap-2">
                 <Label for="webhook-file-expiry" class="text-xs font-normal">Link expires after</Label>
