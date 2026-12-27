@@ -86,7 +86,7 @@ async function confirm() {
           Webhooks
         </h2>
         <p class="text-sm text-muted-foreground">
-          Send new {{ kind === 'imap' ? 'emails' : 'messages' }} to n8n, Zapier or your own server as they arrive.
+          Send new {{ kind === 'imap' ? 'emails' : 'messages' }} to n8n, Zapier or your own server{{ kind === 'imap' ? ', usually within a few minutes' : ' as they arrive' }}.
           <template v-if="!included">
             Not in your plan.
             <UpgradeLink> to use webhooks.</UpgradeLink>

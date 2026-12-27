@@ -97,7 +97,7 @@ async function save() {
         <DialogDescription>
           <template v-if="isEmail">
             Each new email's subject, sender, recipients and attachment names are posted to your
-            URL as JSON. The email's text is not sent.
+            URL as JSON. The email's text is not sent. New emails are checked for every two minutes.
           </template>
           <template v-else>
             Each new message this account receives is posted to your URL as JSON.
