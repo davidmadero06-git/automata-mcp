@@ -160,7 +160,7 @@ async function save() {
           <p class="text-xs text-muted-foreground">
             Sent with every request, so your URL can refuse everyone else.
             <a
-              href="https://www.getautomata.app/docs/webhooks#use-a-header"
+              href="https://www.getautomata.app/docs/webhooks#check-a-header"
               target="_blank"
               rel="noopener noreferrer"
               class="underline underline-offset-4 hover:text-foreground"
@@ -213,11 +213,11 @@ async function save() {
                 </template>
                 <a
                   v-if="fileLinks"
-                  href="https://www.getautomata.app/docs/webhooks#download-files"
+                  href="https://www.getautomata.app/docs/webhooks#secure-download-links"
                   target="_blank"
                   rel="noopener noreferrer"
                   class="underline underline-offset-4 hover:text-foreground"
-                >How to download files</a>
+                >How to secure download links</a>
               </p>
               <div v-if="fileUrls" class="mt-2 flex items-center gap-2">
                 <Label for="webhook-file-expiry" class="text-xs font-normal">Link expires after</Label>
