@@ -1,5 +1,6 @@
 import QRCode from 'qrcode'
-import { Api, Logger, TelegramClient, client as teleproto, sessions } from 'teleproto'
+import { Api, Logger, type TelegramClient, client as teleproto, sessions } from 'teleproto'
+import { BridgeClient } from './client.ts'
 import type { BridgeConfig } from './config.ts'
 import { digestsEqual, hashKey, mintKey, seal, sessionContext, unseal, webhookContext } from './crypto.ts'
 import type { Sql } from './db.ts'
@@ -1390,7 +1391,7 @@ export class SessionManager {
     return this.config.telegram
   }
 
-  private newClient(session: sessions.StringSession): TelegramClient {
+  private newClient(session: sessions.StringSession): BridgeClient {
     const logger = new Logger('warn' as LogLevel)
     logger.handler = (record) => {
       const level = String(record.level)
@@ -1403,7 +1404,7 @@ export class SessionManager {
       console.error(`[teleproto] ${level}: ${message.slice(0, 300)}`)
     }
     const { apiId, apiHash } = this.credentials()
-    return new TelegramClient(session, apiId, apiHash, {
+    return new BridgeClient(session, apiId, apiHash, {
       connectionRetries: 5,
       autoReconnect: true,
       floodSleepThreshold: 60,

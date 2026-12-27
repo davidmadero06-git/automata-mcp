@@ -451,6 +451,18 @@ export class SyncStore {
     return row?.max ? Number(row.max) : null
   }
 
+  /**
+   * The newest message someone else sent, or the newest at all where there is
+   * none. The account's own sends are stored as they are made, so they can sit
+   * above messages that never arrived.
+   */
+  async newestReceivedId(chatId: string): Promise<number | null> {
+    const [row] = await this.sql<{ max: string | null }[]>`
+      SELECT max(message_id)::text AS max FROM messages
+      WHERE session_id = ${this.sessionId} AND chat_id = ${chatId} AND NOT from_me`
+    return row?.max ? Number(row.max) : await this.maxMessageId(chatId)
+  }
+
   async chat(chatId: string): Promise<KnownChat | undefined> {
     const [row] = await this.sql<KnownChat[]>`
       SELECT chat_id, type, title, username, access_hash, migrated_to FROM chats

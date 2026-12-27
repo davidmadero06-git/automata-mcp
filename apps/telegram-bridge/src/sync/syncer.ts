@@ -1,4 +1,5 @@
-import { Api, events, type TelegramClient } from 'teleproto'
+import { Api, events } from 'teleproto'
+import type { BridgeClient, ChannelStall } from '../client.ts'
 import type { Sql } from '../db.ts'
 import { describeError } from '../http-error.ts'
 import {
@@ -151,7 +152,7 @@ interface CatchUpRun {
 
 
 export class SessionSync {
-  private readonly client: TelegramClient
+  private readonly client: BridgeClient
   private readonly store: SyncStore
   private readonly options: BackfillOptions
   private readonly sessionId: string
@@ -171,6 +172,12 @@ export class SessionSync {
   private readonly dirty = new Map<string, boolean>()
   private readonly retryAt = new Map<string, number>()
   private readonly failures = new Map<string, number>()
+  /**
+   * Channels teleproto was moved past a gap in, and the pts it carries on from.
+   * `after`: the newest message stored before the gap, read once, since a fetch
+   * that fails half way has already stored newer ones.
+   */
+  private readonly stalls = new Map<string, { to: number, after?: number | null }>()
   private catchingUp: CatchUpRun | undefined
   private catchUpRun: Promise<void> | undefined
   private skipped = 0
@@ -184,7 +191,7 @@ export class SessionSync {
   private backfilling = false
 
   constructor(
-    client: TelegramClient,
+    client: BridgeClient,
     sql: Sql,
     sessionId: string,
     meId: string | null,
@@ -202,6 +209,7 @@ export class SessionSync {
   /** Before connecting, so nothing teleproto dispatches during catch-up is missed. */
   attach(): void {
     this.client.addEventHandler(this.onUpdate, this.rawEvent)
+    this.client.onChannelStall = (stall) => { this.onStall(stall) }
     this.loadTimer = setInterval(() => { this.reportLoad() }, LOAD_REPORT_MS)
     this.loadTimer.unref()
   }
@@ -233,6 +241,7 @@ export class SessionSync {
     clearInterval(this.reconcileTimer)
     clearInterval(this.loadTimer)
     this.client.removeEventHandler(this.onUpdate, this.rawEvent)
+    this.client.onChannelStall = undefined
     // Nothing more is applied; let what was waiting be collected.
     this.queue = []
     this.head = 0
@@ -365,6 +374,15 @@ export class SessionSync {
     if (already === undefined) this.dirty.set(chatId, skipped)
     else if (skipped && !already) this.dirty.set(chatId, true)
     this.wakeCatchUps()
+  }
+
+  /** teleproto was moved past updates it never got: fetch them by catch-up. */
+  private onStall({ chatId, from, to }: ChannelStall): void {
+    if (this.stopped) return
+    console.warn(`[sync] ${this.sessionId}: ${chatId} was stuck at pts ${from}, Telegram is at ${to}; fetching what was missed`)
+    this.stalls.set(chatId, { to })
+    // As skipped: a catch-up that cannot run leaves a gap to record.
+    this.markDirty(chatId, true)
   }
 
   private reportLoad(): void {
@@ -767,7 +785,7 @@ export class SessionSync {
     for (let round = 0; round < MAX_CHANNEL_DIFFERENCE_ROUNDS && !this.stopped; round++) {
       let diff: Api.updates.TypeChannelDifference
       try {
-        diff = await this.client.invoke(new Api.updates.GetChannelDifference({
+        diff = await this.client.channelDifference(new Api.updates.GetChannelDifference({
           channel: input,
           filter: new Api.ChannelMessagesFilterEmpty(),
           pts,
@@ -786,7 +804,21 @@ export class SessionSync {
         throw error
       }
 
+      const stall = this.stalls.get(channel.chat_id)
       if (diff instanceof Api.updates.ChannelDifferenceEmpty) {
+        if (stall && diff.pts < stall.to) {
+          // Told "nothing new" here too. History has the messages; edits and
+          // deletions in between are unknown, so the gap is recorded. Then on
+          // from where Telegram stands, for what came since.
+          if (stall.after === undefined) stall.after = await this.store.newestReceivedId(channel.chat_id)
+          await this.store.setGap(channel.chat_id)
+          if (stall.after !== null) await this.fillForward(channel.chat_id, stall.after)
+          pts = stall.to
+          await this.store.setChannelPts(channel.chat_id, pts, true)
+          this.stalls.delete(channel.chat_id)
+          continue
+        }
+        this.stalls.delete(channel.chat_id)
         await this.store.setChannelPts(channel.chat_id, diff.pts, true)
         return diff.pts
       }
@@ -804,6 +836,7 @@ export class SessionSync {
         const latest = diff.dialog instanceof Api.Dialog && diff.dialog.pts !== undefined ? diff.dialog.pts : null
         if (latest !== null) await this.store.setChannelPts(channel.chat_id, latest, true)
         if (storedMax !== null) await this.fillForward(channel.chat_id, storedMax)
+        this.stalls.delete(channel.chat_id)
         // Without a pts to stand on, asking again would only answer too long again.
         return latest
       }
@@ -814,7 +847,11 @@ export class SessionSync {
       }
       pts = diff.pts
       await this.store.setChannelPts(channel.chat_id, pts, true)
-      if (diff.final) return pts
+      // Final short of where a stall was left: ask once more from here.
+      if (diff.final && !(stall && pts < stall.to)) {
+        this.stalls.delete(channel.chat_id)
+        return pts
+      }
     }
     return 'unfinished'
   }
