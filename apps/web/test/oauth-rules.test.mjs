@@ -5,10 +5,12 @@ import {
   clientHost,
   redirectHost,
   clientKeyFor,
+  clientRedirect,
   hostOfClientKey,
   isTokenShaped,
   issuerFrom,
   looksLikeConnectionId,
+  MAX_STATE,
   parseResource,
   protectedResourceMetadataUrl,
   redirectLeavesClientHost,
@@ -237,4 +239,18 @@ test('redirect leaving the metadata document host is flagged, loopback is not', 
   assert.equal(redirectLeavesClientHost('https://www.example.com/client.json', 'https://example.com/cb'), false)
   assert.equal(redirectLeavesClientHost(CLAUDE, 'https://evil.example/cb'), true)
   assert.equal(redirectLeavesClientHost(CLAUDE, 'https://claude.ai.evil.example/cb'), true)
+})
+
+test('redirect back to the client carries its state whole, on success and on error', () => {
+  const uri = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-0123456789abcdef'
+  // Gemini's is ~1.3 KB; with base64's `+/=`, which must survive encoding.
+  const state = 'aB3+/_-='.repeat(163)
+  assert.ok(state.length > 1300 && state.length <= MAX_STATE)
+  for (const params of [{ code: 'amcp_ac_x' }, { error: 'access_denied' }]) {
+    const query = new URL(clientRedirect(uri, ISSUER, state, params)).searchParams
+    assert.deepEqual(Object.fromEntries(query), { ...params, state, iss: ISSUER })
+  }
+  // A client that sent none gets none; the redirect URI's own query is kept.
+  const plain = new URL(clientRedirect('https://example.com/cb?a=1', ISSUER, undefined, { code: 'x' }))
+  assert.deepEqual(Object.fromEntries(plain.searchParams), { a: '1', code: 'x', iss: ISSUER })
 })
