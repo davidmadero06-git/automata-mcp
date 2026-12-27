@@ -74,7 +74,7 @@
    its MCP config file), runs it, and you approve access in the browser as
    above. A chat app (Claude, ChatGPT, Grok, Gemini) can't add a connector itself, so
    it tells you where to click, with the URL filled in. Not every AI can open
-   the link (Gemini couldn't): if yours can't, pick it in the list and
+   the link: if yours can't, pick it in the list and
    follow its steps instead. The page holds no
    token and has the agent install nothing else.
 

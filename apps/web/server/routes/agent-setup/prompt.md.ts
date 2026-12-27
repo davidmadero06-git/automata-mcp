@@ -22,7 +22,7 @@ import { connectorServerName, isConnectorServerName } from '#shared/connector-na
  *
  * Served as text/plain, not text/markdown: Gemini's fetcher
  * (GoogleAgent-URLContext) got a 200 and still reported a failure, and Google's
- * list of types it reads has no markdown.
+ * list of types it reads has no markdown. As text/plain it reads the page.
  *
  * Every method lands here on purpose. Left to a GET-only route, the others
  * fall through to the web app and are redirected to /login: HEAD then makes the

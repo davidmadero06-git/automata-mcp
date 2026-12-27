@@ -51,7 +51,7 @@ const agent = ref<ConnectAgent | null>(null)
  * The one line any AI is given to connect itself: it fetches the setup page
  * (server/routes/agent-setup/prompt.md.ts) and adds this connection with
  * OAuth sign-in, or, as a chat app that cannot, relays where to click. Some
- * can't even fetch it (seen with Gemini), so the copy never promises it. Leads
+ * can't even fetch it, so the copy never promises it. Leads
  * the picker, which stays as the fallback. Offered only while sign-in is on
  * (the page answers 404 otherwise); no token goes in it.
  */
