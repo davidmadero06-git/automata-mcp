@@ -34,7 +34,7 @@ export function useConnectorUrl() {
 
   /**
    * The page an AI agent fetches to connect itself to this connection
-   * (`server/routes/agent-setup/prompt.md.get.ts`). Carries the connection, its
+   * (`server/routes/agent-setup/prompt.md.ts`). Carries the connection, its
    * kind and its server name (`connectorServerName`), never a credential: the
    * agent signs in with OAuth.
    */

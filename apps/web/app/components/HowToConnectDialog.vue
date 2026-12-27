@@ -49,7 +49,7 @@ const agent = ref<ConnectAgent | null>(null)
 
 /**
  * The one line any AI is given to connect itself: it fetches the setup page
- * (server/routes/agent-setup/prompt.md.get.ts) and adds this connection with
+ * (server/routes/agent-setup/prompt.md.ts) and adds this connection with
  * OAuth sign-in, or, as a chat app that cannot, relays where to click. Some
  * can't even fetch it (seen with Gemini), so the copy never promises it. Leads
  * the picker, which stays as the fallback. Offered only while sign-in is on
@@ -95,7 +95,7 @@ const title = computed(() => {
 const description = computed(() => agent.value
   ? `Do this once. Your AI then reaches this ${describeKind(props.kind)}, with the permissions you chose.`
   : oauth.value
-    ? 'The easiest way is to paste this into your AI. It doesn\'t work in every AI: if yours can\'t open the link, follow its steps below.'
+    ? 'The easiest way is to paste this into a chat with your AI, not into its connector settings. It doesn\'t work in every AI: if yours can\'t open the link, follow its steps below.'
     : 'Pick yours to see how to connect it. The steps differ for each.')
 
 /** Everything under the header, written once for the dialog and the inline card. */

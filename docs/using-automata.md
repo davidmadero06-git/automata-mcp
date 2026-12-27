@@ -61,7 +61,8 @@
      in `~/.cursor/mcp.json`, then Settings → MCP → Connect.
 
    **Or let your AI do it.** While sign-in is on, the question screen leads
-   with one line to paste into your AI, and the per-app steps sit below it for
+   with one line to paste into a chat with your AI (not into its connector
+   settings), and the per-app steps sit below it for
    when that doesn't work:
 
    ```text

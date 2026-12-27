@@ -19,12 +19,27 @@ import { connectorServerName, isConnectorServerName } from '#shared/connector-na
  *
  * Only while OAuth is on: without it there is no sign-in to start, and the
  * token steps in the dialog are the way in.
+ *
+ * Served as text/plain, not text/markdown: Gemini's fetcher
+ * (GoogleAgent-URLContext) got a 200 and still reported a failure, and Google's
+ * list of types it reads has no markdown.
+ *
+ * Every method lands here on purpose. Left to a GET-only route, the others
+ * fall through to the web app and are redirected to /login: HEAD then makes the
+ * page look private, and a POST (this link pasted as a connector's URL) fails
+ * without saying why.
  */
 export default defineEventHandler((event) => {
   setResponseHeaders(event, {
-    'content-type': 'text/markdown; charset=utf-8',
+    'content-type': 'text/plain; charset=utf-8',
     'x-content-type-options': 'nosniff',
   })
+
+  if (event.method !== 'GET' && event.method !== 'HEAD') {
+    setResponseStatus(event, 405)
+    setResponseHeader(event, 'allow', 'GET, HEAD')
+    return 'This is a page of setup instructions, not an MCP server. Paste the whole line from the "Connect an AI" dialog into a chat with the AI. To add a connector by hand, use the connector URL from that dialog\'s steps for your AI.\n'
+  }
 
   const origin = oauthIssuer()
   if (!origin) {
