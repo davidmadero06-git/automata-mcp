@@ -1,11 +1,10 @@
 import QRCode from 'qrcode'
-import { Api, Logger, type TelegramClient, client as teleproto, sessions } from 'teleproto'
+import { Api, Logger, TelegramClient, client as teleproto, sessions } from 'teleproto'
 import type { BridgeConfig } from './config.ts'
 import { digestsEqual, hashKey, mintKey, seal, sessionContext, unseal, webhookContext } from './crypto.ts'
 import type { Sql } from './db.ts'
 import { HttpError, describeError, telegramNotConfigured } from './http-error.ts'
 import { SessionLocks } from './locks.ts'
-import { BridgeClient } from './client.ts'
 import { type MediaInfo, downloadLocationOf, formatBytes, isFileReferenceError, mediaInfoOf } from './media.ts'
 import { type SentAnswer, sentAnswer } from './sent.ts'
 import { chatRow, entityId, inputPeerFor, markedId, usersOf } from './sync/convert.ts'
@@ -154,7 +153,7 @@ interface PairingFlow {
 
 interface Runtime {
   id: string
-  client?: BridgeClient
+  client?: TelegramClient
   sync?: SessionSync
   /** The last probe of the client answered. */
   healthy: boolean
@@ -1252,10 +1251,9 @@ export class SessionManager {
   }
 
   /**
-   * Whether the running client is past saving: its sender is `dead` (and stays
-   * so — teleproto never tries again), or it has not answered for
-   * STALLED_AFTER_MS. The second is the usual one: teleproto keeps reconnecting
-   * a dropped connection for ever (`reconnectRetries`). Called after `probe`, which has already
+   * Whether the running client is past saving: teleproto gave up reconnecting it
+   * (its sender is `dead`, and stays so — teleproto never tries again), or it has
+   * not answered for STALLED_AFTER_MS. Called after `probe`, which has already
    * routed a revocation to `markRevoked`; a revoked session never gets here.
    */
   private stalled(rt: Runtime): boolean {
@@ -1392,7 +1390,7 @@ export class SessionManager {
     return this.config.telegram
   }
 
-  private newClient(session: sessions.StringSession): BridgeClient {
+  private newClient(session: sessions.StringSession): TelegramClient {
     const logger = new Logger('warn' as LogLevel)
     logger.handler = (record) => {
       const level = String(record.level)
@@ -1405,13 +1403,9 @@ export class SessionManager {
       console.error(`[teleproto] ${level}: ${message.slice(0, 300)}`)
     }
     const { apiId, apiHash } = this.credentials()
-    return new BridgeClient(session, apiId, apiHash, {
+    return new TelegramClient(session, apiId, apiHash, {
       connectionRetries: 5,
       autoReconnect: true,
-      // One update at a time. Otherwise the first after a connect waits on
-      // teleproto's own setup and lands behind the ones after it, so a deletion
-      // could be applied before the message it deletes. The handler only queues.
-      sequentialUpdates: true,
       floodSleepThreshold: 60,
       testServers: this.config.testServers,
       baseLogger: logger,
