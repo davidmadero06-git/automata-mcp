@@ -55,10 +55,14 @@ test('refuses anything that could write text into the page', () => {
 test('chat apps relay where to click, with the URL and the server name', () => {
   const url = `${origin}/mcp/${id}`
   const text = agentSetupPrompt({ origin, connection: id, kind: 'imap', name: 'automata-mail-support' })
-  assert.ok(text.includes(`Paste \`${url}\` as the Server URL and name it **automata-mail-support**`))
+  assert.ok(text.includes(`Paste ${url} as the Server URL and name it **automata-mail-support**`))
   assert.ok(text.includes('Add Custom MCP Server'))
   assert.ok(text.includes('https://gemini.google.com/customize/connectors → **+ Custom**'))
-  assert.ok(text.includes(`Paste \`${url}\` as the MCP server URL`))
+  assert.ok(text.includes(`Paste ${url} as the MCP server URL`))
+  // Gemini shows a URL in backticks as a literal [url](url).
+  const chat = text.slice(text.indexOf('### Chat apps'), text.indexOf('## 3.'))
+  assert.doesNotMatch(chat, /`https?:/)
+  assert.match(chat, /Write every URL as plain text: no backticks/)
   assert.ok(text.includes('use a personal Google account'))
   const generic = agentSetupPrompt({ origin })
   assert.ok(generic.includes('name it **automata** on the next step'))
