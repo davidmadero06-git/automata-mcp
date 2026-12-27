@@ -133,6 +133,7 @@ async function save() {
             v-model="allChats"
             name="webhook-chats"
             :all-label="isEmail ? 'All folders except Sent and Drafts' : 'All chats'"
+            :all-hint="kind === 'telegram' ? 'Except Telegram\'s own chat, which sends login codes.' : undefined"
             :some-label="isEmail ? 'Only selected folders' : 'Only selected chats'"
             :bulk="picker.bulk.value"
             @bulk="picker.applyBulk($event)"
