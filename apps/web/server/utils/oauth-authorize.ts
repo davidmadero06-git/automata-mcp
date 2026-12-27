@@ -5,6 +5,8 @@ import type { OAuthClient } from './oauth-clients'
 import {
   clientHost,
   clientKeyFor,
+  clientRedirect,
+  MAX_STATE,
   parseResource,
   redirectHost,
   redirectLeavesClientHost,
@@ -18,14 +20,13 @@ import {
  * (`/api/oauth/authorize/decide`) — never trusted from the first to the
  * second.
  *
- * RFC 6749 §4.1.2.1's split: only an unusable `client_id` or `redirect_uri`
- * is shown on our page, since sending an error to an unverified address is
- * exactly the open redirect the check prevents. Every later problem goes back
- * to the client as `error=` on its own redirect, with `state` and `iss`.
+ * RFC 6749 §4.1.2.1's split: an unusable `client_id` or `redirect_uri` is
+ * shown on our page, since sending an error to an unverified address is
+ * exactly the open redirect the check prevents. So is a `state` too long to
+ * echo: a redirect without it is one the client can't match to its request.
+ * Every later problem goes back to the client as `error=` on its own redirect,
+ * with `state` and `iss`.
  */
-
-/** `state` longer than this is refused rather than echoed. Seen in the spike: ≤ 314. */
-const MAX_STATE = 1024
 
 export interface AuthorizeRequest {
   issuer: string
@@ -43,15 +44,6 @@ export type CheckedAuthorize =
   | { ok: true, request: AuthorizeRequest }
   | { ok: false, redirect: string }
 
-/** The redirect back to the client: its URI with `params`, `state` and `iss` added to its own query. */
-export function clientRedirect(redirectUri: string, issuer: string, state: string | undefined, params: Record<string, string>): string {
-  const url = new URL(redirectUri)
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-  if (state !== undefined) url.searchParams.set('state', state)
-  url.searchParams.set('iss', issuer)
-  return url.href
-}
-
 function single(query: Record<string, unknown>, key: string): string | undefined {
   const value = query[key]
   // A bare `?key` arrives as null from the browser's router: absent.
@@ -64,8 +56,9 @@ function single(query: Record<string, unknown>, key: string): string | undefined
 
 /**
  * Check an authorization request. Throws 400 (shown on our page) for a client
- * or redirect URI we cannot trust; 404 while OAuth is off. Resolving a
- * metadata-document client may fetch it (see `resolveClientForConsent`).
+ * or redirect URI we cannot trust, or a `state` we cannot echo; 404 while
+ * OAuth is off. Resolving a metadata-document client may fetch it (see
+ * `resolveClientForConsent`).
  */
 export async function checkAuthorizeRequest(query: Record<string, unknown>, userId: string): Promise<CheckedAuthorize> {
   const issuer = oauthIssuer()
@@ -80,12 +73,17 @@ export async function checkAuthorizeRequest(query: Record<string, unknown>, user
     })
   }
 
-  const rawState = single(query, 'state')
-  const state = rawState !== undefined && rawState.length <= MAX_STATE ? rawState : undefined
+  const state = single(query, 'state')
+  if (state !== undefined && state.length > MAX_STATE) {
+    console.warn(`[oauth] sign-in from ${redirectHost(redirectUri)} refused: state is ${state.length} characters, over ${MAX_STATE}`)
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'This sign-in link is longer than Automata accepts, so it was stopped. Contact support and name the app you are connecting.',
+    })
+  }
   const refuse = (error: string, description: string): CheckedAuthorize =>
     ({ ok: false, redirect: clientRedirect(redirectUri, issuer, state, { error, error_description: description }) })
 
-  if (rawState !== undefined && state === undefined) return refuse('invalid_request', 'state is too long')
   if (single(query, 'response_type') !== 'code') return refuse('unsupported_response_type', 'only response_type=code is supported')
   const challenge = single(query, 'code_challenge')
   if (single(query, 'code_challenge_method') !== 'S256' || !validPkceChallenge(challenge)) {

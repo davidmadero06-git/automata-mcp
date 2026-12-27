@@ -151,6 +151,22 @@ export function redirectMatches(registered: readonly string[], presented: unknow
   })
 }
 
+/**
+ * Longest `state` echoed back to a client. Gemini's is ~1.3 KB, everyone
+ * else's seen is ≤ 314. A longer one is refused on our own page, never dropped
+ * from the redirect: the client would only report that `state` is missing.
+ */
+export const MAX_STATE = 4096
+
+/** The redirect back to the client: its URI with `params`, `state` and `iss` added to its own query. */
+export function clientRedirect(redirectUri: string, issuer: string, state: string | undefined, params: Record<string, string>): string {
+  const url = new URL(redirectUri)
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+  if (state !== undefined) url.searchParams.set('state', state)
+  url.searchParams.set('iss', issuer)
+  return url.href
+}
+
 const PKCE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/
 const PKCE_CHALLENGE = /^[A-Za-z0-9\-_]{43}$/
 
