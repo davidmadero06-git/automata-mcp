@@ -49,13 +49,17 @@ const agent = ref<ConnectAgent | null>(null)
 
 /**
  * The one line any AI is given to connect itself: it fetches the setup page
- * (server/routes/agent-setup/prompt.md.get.ts) and adds this connection with
- * OAuth sign-in, or, as a chat app that cannot, relays where to click. Leads
+ * (server/routes/agent-setup/prompt.md.ts) and adds this connection with
+ * OAuth sign-in, or, as a chat app that cannot, relays where to click. Some
+ * can't even fetch it (seen with Gemini), so the copy never promises it. Leads
  * the picker, which stays as the fallback. Offered only while sign-in is on
  * (the page answers 404 otherwise); no token goes in it.
  */
 const oauth = useOAuthSignIn()
 const { agentSetupUrl } = useConnectorUrl()
+const agentGroups = computed(() => oauth.value
+  ? CONNECT_AGENT_GROUPS
+  : CONNECT_AGENT_GROUPS.map(g => ({ ...g, agents: g.agents.filter(a => !SIGN_IN_ONLY_AGENTS.has(a)) })))
 const setupPrompt = computed(() => {
   const name = connectorServerName({ label: props.connectionLabel, kind: props.kind, id: props.instanceId })
   return `Fetch and follow the instructions at ${agentSetupUrl(props.instanceId, props.kind, name)} to connect me to Automata.`
@@ -91,7 +95,7 @@ const title = computed(() => {
 const description = computed(() => agent.value
   ? `Do this once. Your AI then reaches this ${describeKind(props.kind)}, with the permissions you chose.`
   : oauth.value
-    ? 'Paste this into your AI and it does the rest. You approve access in your browser.'
+    ? 'The easiest way is to paste this into a chat with your AI, not into its connector settings. It doesn\'t work in every AI: if yours can\'t open the link, follow its steps below.'
     : 'Pick yours to see how to connect it. The steps differ for each.')
 
 /** Everything under the header, written once for the dialog and the inline card. */
@@ -113,9 +117,9 @@ const [DefineBody, ReuseBody] = createReusableTemplate()
           </p>
         </div>
         <p v-if="oauth" class="text-sm text-muted-foreground">
-          Or follow the steps for your AI:
+          Didn't work, or prefer to do it yourself? Pick your AI:
         </p>
-        <div v-for="group in CONNECT_AGENT_GROUPS" :key="group.title" class="space-y-2">
+        <div v-for="group in agentGroups" :key="group.title" class="space-y-2">
           <h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
             {{ group.title }}
           </h3>

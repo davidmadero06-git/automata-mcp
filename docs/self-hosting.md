@@ -325,7 +325,7 @@ channel you trust.
 
 ## OAuth sign-in
 
-AI apps that support it — Claude, ChatGPT, Grok, Cursor, Claude Code, Codex —
+AI apps that support it — Claude, ChatGPT, Grok, Gemini, Cursor, Claude Code, Codex —
 connect by **signing in** instead of pasting a token: the user adds the
 connection's URL (`https://<app>/mcp/<connection id>`) as a custom connector,
 approves on a consent page in this app, and the client keeps a one-hour access
