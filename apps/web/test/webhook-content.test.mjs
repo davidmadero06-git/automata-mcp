@@ -28,12 +28,13 @@ before(async () => {
   content = await import('../server/utils/webhook-content.ts')
 })
 
-async function read(message, { chat = DIRECT, type } = {}) {
+async function read(message, { chat = DIRECT, type, deleted = false } = {}) {
   const row = {
     key: { id: 'M1', remoteJid: chat, fromMe: false, ...(chat === GROUP && { participant: '7997@lid' }) },
     pushName: 'Maria',
     messageType: type ?? Object.keys(message)[0],
     message,
+    deleted,
     messageTimestamp: 1_798_450_200,
   }
   globalThis.readMessagesById = async () => new Map([['M1', row]])
@@ -41,7 +42,7 @@ async function read(message, { chat = DIRECT, type } = {}) {
   console.error = () => {}
   try {
     const found = await content.readWebhookContent({ id: 'c1', kind: 'whatsapp' }, [{ id: 'd1', source: chat, message_id: 'M1' }])
-    return JSON.parse(JSON.stringify(found.get('d1')))
+    return found.has('d1') ? JSON.parse(JSON.stringify(found.get('d1'))) : undefined
   }
   finally {
     console.error = quiet
@@ -55,6 +56,10 @@ test('a text has its text, and an empty list of attachments', async () => {
   assert.deepEqual(message.attachments, [])
   assert.equal(message.unreadable, undefined)
   assert.ok(message.timestamp)
+})
+
+test('a message deleted before it was sent is skipped', async () => {
+  assert.equal(await read(null, { type: 'conversation', deleted: true }), undefined)
 })
 
 test('the chat type and the sender follow the chat', async () => {
@@ -74,6 +79,17 @@ test('a file carries its caption as text, never a placeholder', async () => {
   assert.equal('text' in bare.message, false)
   assert.equal(bare.message.attachments.length, 1)
   assert.equal(bare.message.unreadable, undefined)
+})
+
+test('a file has its duration and dimensions, and no such field when the sender did not say', async () => {
+  const video = await read({ videoMessage: { ...file, mimetype: 'video/mp4', fileLength: '900', seconds: 34, width: 480, height: 848 } })
+  assert.deepEqual(video.message.attachments, [
+    { type: 'video', mimeType: 'video/mp4', size: 900, durationSeconds: 34, width: 480, height: 848 },
+  ])
+  const voice = await read({ audioMessage: { ...file, ptt: true, seconds: 7 } })
+  assert.deepEqual(voice.message.attachments, [{ type: 'voice', durationSeconds: 7 }])
+  const silent = await read({ videoMessage: { ...file, seconds: 0, width: 0, height: 0 } })
+  assert.deepEqual(silent.message.attachments, [{ type: 'video' }])
 })
 
 test('a document keeps its name and its caption apart', async () => {

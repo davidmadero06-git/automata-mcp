@@ -2,7 +2,7 @@
 
 ## Which Evolution
 
-The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.13**,
+The deployment's own Evolution server runs **`automata-whatsapp-server` 3.6.15**,
 our fork of Evolution API
 ([repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server),
 formerly `evolution-api-reforged` and before that `ju-li/evolution-api-v2`;
@@ -14,8 +14,9 @@ Where this page says "2.3.7", the fork behaves the same unless listed here.
 
 What the fork changes, and why we run it:
 
-- **Baileys 7.3.0 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
-  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7, 7.2.4 in 3.6.8). On rc.9, one
+- **Baileys 7.3.1 instead of 7.0.0-rc.9** (rc14 until 3.5.0, 7.1.0 in 3.5.x,
+  7.2.0 in 3.6.0–3.6.3, 7.2.3 in 3.6.4–3.6.7, 7.2.4 in 3.6.8, 7.3.0 in
+  3.6.9–3.6.13). On rc.9, one
   offline message Baileys can't decode (a reply from a `…@bot` account, for
   example) stops the account's offline queue for the life of the connection.
   The account then reads `open` but receives nothing until Evolution restarts.
@@ -280,14 +281,19 @@ What the fork changes, and why we run it:
   - **A message deleted for everyone loses its content** (3.6.12). The row
     stays, marked deleted, without text, caption, media or quoted message. It
     applies to deletions received live and to ones found in imported history,
-    and only when the author or a group admin deleted it. Reads still list the
-    message, with no text; searches no longer find it, and its file can't be
-    downloaded or forwarded. Before, the content stayed readable.
+    and only when the author or a group admin deleted it. Searches
+    don't find it, and its file can't be downloaded or forwarded.
+    `read-messages` leaves it out and counts it in `deletedExcluded`, unless
+    called with `includeDeleted: true`, which returns a placeholder without
+    text. The dashboard's Messages table shows it as `[deleted]`.
   - **Messages deleted before the update keep their content** until you run
     `prisma/scripts/wipe-deleted-messages.postgresql.sql` from the
     [server's repo](https://github.com/Operational-Intelligence-Inc/automata-whatsapp-server/blob/v3.6.13/prisma/scripts/wipe-deleted-messages.postgresql.sql)
     on the Evolution database. It is optional and **can't be undone**: take a
-    backup first.
+    backup first. The app hides that content in reads, searches and downloads
+    either way; a chat's last-message preview in `list-chats` can still show it.
+  - **Stock Evolution 2.3.7 doesn't mark the deletions it receives**, so on such
+    a server a deleted message still reads as an ordinary one.
   - **Messages no longer overwrite contact names** (3.6.12). Sending a message
     erased the contact's name, a received one replaced an address-book name,
     and a group was renamed after whoever spoke last. Names already lost come
@@ -297,6 +303,27 @@ What the fork changes, and why we run it:
     saved, and pairing failed with "Couldn't log in" on the phone.
   - **Receipts that name no chat are kept** (3.6.13). Each used to fail and
     drop the other status updates that arrived with it.
+- **Security update, steadier restarts and less memory** (3.6.14–3.6.15, no
+  database migration). Stored sessions keep working, no QR scan.
+  - **Baileys 7.3.1** fixes six security advisories. Baileys' logs from earlier
+    versions can contain history media keys and account sync secrets, so treat
+    any you kept as private.
+  - **A restart with hundreds of accounts no longer leaves them disconnected for
+    minutes** (3.6.15). They used to connect all at once, time out together and
+    retry together. They now start 50 ms apart, about 35 seconds for 700
+    accounts, and read `connecting` until their turn.
+  - **A dropped connection shows at once** (3.6.14), as does a new QR code. Both
+    used to wait behind a history import still being stored.
+  - **Messages no longer wait minutes for contact pictures** (3.6.14). After
+    pairing, new messages could be stored up to 7 minutes late.
+  - **Each connection holds less memory** (3.6.14), and the log has a line with
+    the server's memory use every 5 minutes.
+  - **Stopping the container exits cleanly** (3.6.14). Railway reported each
+    replaced container as crashed; it can still do so once, for this update.
+  - **`DATABASE_SAVE_DATA_UNREAD=false` is new and optional** (3.6.14). It stops
+    Evolution tracking which received messages were read, which rewrites a
+    `"Message"` row per receipt. The app doesn't use it, so a large server can
+    turn it off and then drop `message_unread_ts_idx`, in that order.
 
 ### Moving from stock Evolution 2.3.7
 
@@ -730,7 +757,9 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS message_unread_ts_idx
   WHERE (key->>'fromMe')::boolean = false;
 ```
 
-Worth it on a large server; a small one won't notice.
+Worth it on a large server; a small one won't notice. With
+`DATABASE_SAVE_DATA_UNREAD=false` (fork 3.6.14 and later) nothing uses
+`message_unread_ts_idx`, so skip it.
 
 **Index `"IsOnWhatsapp"."jidOptions"` (stock 2.3.7 only).** With
 `DATABASE_SAVE_IS_ON_WHATSAPP` on, stock 2.3.7 looks numbers up with
@@ -841,7 +870,8 @@ Worth knowing before you go looking for a bug:
   shows within about 15 minutes instead of a week: **Refresh name** (the small
   arrow beside a group in the dashboard's Chats list, open to anyone who can
   see the connection), and Evolution's `groups.update` webhook, which it sends
-  when a group is renamed. Neither asks WhatsApp anything itself — the next
+  when a group is renamed. It also sends the full group list whenever WhatsApp asks for
+  a refresh, and only groups whose name differs from the one shown are moved up. Neither asks WhatsApp anything itself — the next
   paced run does, at the same rate as always — and the webhook's payload is
   only a hint: the name shown is the one WhatsApp gives that lookup. The
   webhook needs an Evolution server that accepts `GROUPS_UPDATE` in a
@@ -894,13 +924,34 @@ On Railway, Evolution's Postgres is its own service — use its private URL, and
 note the port there is whatever that service actually listens on (see [Pin the
 ports](deploy-railway.md#pin-the-ports)).
 
+### Photos and videos sent in HD
+
+WhatsApp sends a photo or video chosen as HD twice, as two messages with their
+own ids and files: a compressed copy, then an HD copy that can arrive minutes
+later, sometimes more than an hour. `read-messages` returns both and links them:
+
+- the HD copy carries `hd: true` and `versionOf`, the `id` of the first copy;
+- the first copy carries `hdVersion`, the `id` of the HD one, once it has
+  arrived. This direction needs the [chat index](#indexes-on-evolutions-tables)
+  when the two are on different pages.
+
+A file without `hd` is not necessarily low quality, so compare `width` and
+`height`. The same video in another encoding (HEVC, AV1) carries `versionOf`
+without `hd`.
+
+WhatsApp shows an HD photo as its first copy, and a reaction to the HD copy never
+appears. `send-whatsapp-reaction` therefore sends a reaction to either copy to
+the first one. This covers photos only, not videos.
+
 ## Downloading media
 
 `read-messages` marks a message that carries a file with `hasMedia: true`,
 `mediaType` (`image`, `video`, `video-note`, `audio`, `voice`, `document` or
-`sticker`), `mimetype`, and — when the sender's device said — `fileName` and
-`fileSize`. These keys are additive: a message without a file carries none of
-them. `download-whatsapp-media` fetches the file by the chat's `jid` and the message `id`.
+`sticker`), `mimetype`, and — when the sender's device said — `fileName`,
+`fileSize`, `durationSeconds` (video and audio), `width` and `height`. These keys
+are additive: a message without a file carries none of them. They come back for
+files of any size, including ones too large to download.
+`download-whatsapp-media` fetches the file by the chat's `jid` and the message `id`.
 
 - **Opt-in per token.** Not included in *Everything* or ticked by a preset, so
   no existing token gains it on an upgrade: tick it in the *Files and media*
@@ -1032,11 +1083,15 @@ What the connector does with them:
 - **Phone numbers** are shown as `number` only for chats addressed by phone
   number. A LID chat has no `number`; instead it carries `phoneNumber` in
   `list-chats` (and shows it in the dashboard's Chats table, marked "via LID")
-  **when WhatsApp has revealed it**: Evolution keeps the phone-number form as
-  `remoteJidAlt` on some live messages in the LID chat. History import never
-  carries it, so a LID chat with only imported messages shows no number even
-  when the phone itself shows one. A LID seen with more than one number (or a
-  number with more than one LID) is left unlinked rather than guessed. Nothing
+  **when WhatsApp has revealed it** to this account. Two places say so:
+  Evolution keeps the phone-number form as `remoteJidAlt` on some live messages
+  in the LID chat, and, on our Evolution server (the fork, see "Which
+  Evolution"), the WhatsApp library's own LID → phone-number mapping, which
+  usually covers history-only chats too. Stock Evolution 2.3.7 has only the
+  first, and history import never carries it there, so a LID chat with only
+  imported messages shows no number even when the phone itself shows one. A LID
+  seen with more than one number (including the two places disagreeing), or a
+  number with more than one LID, is left unlinked rather than guessed. Nothing
   else is consulted — not contact names, not the alias's own digits, not data
   from other accounts on the same Evolution server. The chat is still the LID:
   replies and token scope follow its JID, not the number.
@@ -1054,9 +1109,11 @@ What the connector does with them:
 
 What it can't do yet:
 
-- **Tell you the phone number behind every LID.** WhatsApp reveals the link
-  only on some live messages, never on imported history, and Evolution has no
-  API for Baileys' own mapping. So `phoneNumber` is partial, and the model is
+- **Tell you the phone number behind every LID.** On stock Evolution 2.3.7
+  the link comes only from some live messages, never from imported history. On
+  our fork the library's mapping fills most of the gap, but a LID it never
+  learned stays unknown, and the app asks about at most 5,000 LID chats per
+  connection per half hour. So `phoneNumber` can be partial, and the model is
   told its absence means "unknown", not "none". It also needs the message
   database: a connection without one never shows it.
 - **Link chats it has no link for.** A LID chat with no revealed number stays

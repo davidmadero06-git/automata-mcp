@@ -34,7 +34,8 @@ account linked by QR code, so it lives in this repo. It is built on
    `PORT=8080`, set `TELEGRAM_BRIDGE_PORT` so the app's URL keeps working.
 4. **Point the app at it:** `NUXT_TELEGRAM_URL` and
    `NUXT_TELEGRAM_DATABASE_URL`. The bridge reports a dropped or restored
-   connection to `NUXT_TELEGRAM_WEBHOOK_URL`, which drives disconnect alerts and
+   connection to `NUXT_TELEGRAM_WEBHOOK_URL`, which drives disconnect alerts,
+   lets [webhooks](webhooks.md) send within seconds, and
    defaults to `NUXT_PUBLIC_APP_URL` + `/api/webhook/telegram`; set it in
    development, where a bridge in a container cannot reach `localhost` on the
    host. `.env.example` has working development values.
@@ -255,8 +256,15 @@ keeps them, because the likeliest next step is linking the same account again.
 ## Downloading media
 
 `read-telegram-messages` reports `media` (`photo`, `document`, …) on a message
-that carries something. `download-telegram-media` fetches the file by `chatId`
-and message `id`, through the bridge's `GET /sessions/:id/media`.
+that carries something; `document` is Telegram's word for any file but a photo.
+When it is a file, the tool also reports `mediaType` (`video`, `voice`, …),
+`mimetype`, `fileName`, `fileSize`, `durationSeconds` (video and audio), `width`
+and `height`, as far as they are known and whatever the file's size. The bridge
+records these as messages sync, so messages synced by a bridge older than this
+release carry only `media`. Self-destructing media never has them.
+
+`download-telegram-media` fetches the file by `chatId` and message `id`, through
+the bridge's `GET /sessions/:id/media`.
 
 - **Opt-in per token**, like WhatsApp's `download-whatsapp-media`: never included in
   *Everything* or ticked by a preset; tick it in the *Files and media* group of

@@ -17,6 +17,8 @@ defineProps<{
   /** Used for the input ids and their labels' `for`, so it must be unique on the page. */
   name: string
   allLabel: string
+  /** What "all" leaves out, in small text under its label. */
+  allHint?: string
   someLabel: string
   /**
    * Check all / Uncheck all beside "only selected", shown while picking. What
@@ -34,9 +36,14 @@ const emit = defineEmits<{ bulk: [on: boolean] }>()
     :model-value="open ? 'all' : 'some'"
     @update:model-value="open = $event === 'all'"
   >
-    <div class="flex items-center gap-2">
-      <RadioGroupItem :id="`${name}-all`" value="all" />
-      <Label :for="`${name}-all`" class="font-normal">{{ allLabel }}</Label>
+    <div>
+      <div class="flex items-center gap-2">
+        <RadioGroupItem :id="`${name}-all`" value="all" :aria-describedby="allHint ? `${name}-all-hint` : undefined" />
+        <Label :for="`${name}-all`" class="font-normal">{{ allLabel }}</Label>
+      </div>
+      <p v-if="allHint" :id="`${name}-all-hint`" class="mt-1 pl-6 text-xs text-muted-foreground">
+        {{ allHint }}
+      </p>
     </div>
     <div class="flex items-center gap-2">
       <RadioGroupItem :id="`${name}-some`" value="some" />
