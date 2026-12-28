@@ -20,9 +20,12 @@ import { type BackfillChat, type BackfillStop, type ChatOp, SyncStore, type Trac
  *              difference per channel from `chats.channel_pts`. teleproto only
  *              tracks channels it saw an update for in this process, so after a
  *              restart it would miss every channel's offline edits and deletes.
- *   dialogs    The dialog list, on connect and every RECONCILE_MS. A chat whose
- *              top message is newer than what we hold is filled forward. This is
- *              what covers channels Telegram stopped pushing while nobody polled.
+ *   dialogs    The dialog list: whole on connect and every FULL_RECONCILE_EVERY
+ *              passes, else its RECONCILE_DIALOGS most recent, every RECONCILE_MS.
+ *              This is what covers channels Telegram does not push to this
+ *              session. One whose pts is past ours goes through catch-up (see
+ *              `behind`); any other chat whose top message is newer than what we
+ *              hold is filled forward from history.
  *   backfill   Older history, newest chat first, one page at a time, bounded by
  *              the configured caps and paused on flood waits. Nothing older than
  *              `days` is stored from it, nor from the dialog list: `days` is a
@@ -90,6 +93,12 @@ export interface QueueLoad {
 const PAGE = 100
 const RECONCILE_MS = 10 * 60_000
 const RECONCILE_DIALOGS = 100
+/**
+ * Every this many passes (an hour) the whole dialog list is read, not its top: an
+ * account in hundreds of channels has active ones further down, and nothing else
+ * notices when Telegram does not push those.
+ */
+const FULL_RECONCILE_EVERY = 6
 const MAX_FORWARD_PAGES = 50
 const CHANNEL_CATCHUP_DELAY_MS = 250
 const MAX_CHANNEL_DIFFERENCE_ROUNDS = 50
@@ -173,7 +182,8 @@ export class SessionSync {
   private readonly retryAt = new Map<string, number>()
   private readonly failures = new Map<string, number>()
   /**
-   * Channels teleproto was moved past a gap in, and the pts it carries on from.
+   * Channels known to be behind where Telegram stands, and that pts: teleproto was
+   * moved past a gap in them, or the dialog list says so (`behind`).
    * `after`: the newest message stored before the gap, read once, since a fetch
    * that fails half way has already stored newer ones.
    */
@@ -185,6 +195,7 @@ export class SessionSync {
   private loadTimer: NodeJS.Timeout | undefined
   private stopped = false
   private syncingDialogs = false
+  private reconciles = 0
   private backfillRunning = false
   private pausedUntil = 0
   private reconcileTimer: NodeJS.Timeout | undefined
@@ -858,44 +869,86 @@ export class SessionSync {
 
   // ── dialogs ────────────────────────────────────────────────────────────────
 
-  private async syncDialogs(limit?: number): Promise<void> {
+  /**
+   * `limit`: only the most recent dialogs. `skipUnchanged`: past the first
+   * RECONCILE_DIALOGS, a chat where nothing is new is not written at all, so
+   * reading a long list again costs no more than what changed in it.
+   */
+  private async syncDialogs({ limit, skipUnchanged = false }: { limit?: number, skipUnchanged?: boolean } = {}): Promise<void> {
     if (this.syncingDialogs) return
     this.syncingDialogs = true
+    let seen = 0
+    let behind = 0
     try {
+      const known = skipUnchanged ? await this.store.chatPositions() : undefined
       for await (const dialog of this.client.iterDialogs(limit ? { limit } : {})) {
         if (this.stopped) return
         const entity = dialog.entity
         const row = entity ? chatRow(entity) : undefined
         if (!row) continue
 
+        const { topMessage, pts } = dialog.dialog
+        const held = ++seen > RECONCILE_DIALOGS ? known?.get(row.chat_id) : undefined
+        if (held && topMessage <= held.top && (pts ?? 0) <= held.pts) continue
+
         const storedMax = await this.store.maxMessageId(row.chat_id)
         await this.store.upsertChats([row])
         if (entity instanceof Api.User) await this.store.upsertUsers([userRow(entity)])
+        const channelBehind = pts !== undefined && await this.behind(row.chat_id, pts)
         await this.store.updateDialog(row.chat_id, {
-          topMessageId: dialog.dialog.topMessage,
+          topMessageId: topMessage,
           unreadCount: dialog.unreadCount,
           lastMessageAt: dialog.date ? new Date(dialog.date * 1000) : null,
           archived: dialog.archived,
-          pts: dialog.dialog.pts ?? null,
+          pts: pts ?? null,
         })
+        if (channelBehind) {
+          behind++
+          continue
+        }
         // A chat's newest message can be older than the backfill window; storing
         // it would put history the window excludes into the chat.
         if (dialog.message && this.withinWindow(dialog.message)) await this.saveMessages([dialog.message])
-        if (storedMax !== null && dialog.dialog.topMessage > storedMax) {
+        if (storedMax !== null && topMessage > storedMax) {
           await this.fillForward(row.chat_id, storedMax)
         }
       }
     }
     finally {
       this.syncingDialogs = false
+      if (behind > 0) {
+        console.info(`[sync] ${this.sessionId}: ${behind} of ${seen} chats in the dialog list were behind; catching them up`)
+      }
     }
+  }
+
+  /**
+   * Whether a channel's stored pts is short of `pts`, where the dialog list says
+   * Telegram stands. If so it is handed to catch-up, and nothing of it may be
+   * stored here: for some accounts Telegram neither pushes a group's messages nor
+   * returns any from its history, so storing the newest one and filling forward
+   * kept that one and lost every message below it, while its difference has them
+   * all. The newest message stored first would also hide those from the fill that
+   * follows a difference that is too long, or empty (`stalls`).
+   *
+   * Not while updates of the channel are queued: those are what it is behind by.
+   */
+  private async behind(chatId: string, pts: number): Promise<boolean> {
+    if (this.queuedPerChannel.has(chatId)) return false
+    const channel = await this.store.channelForCatchUp(chatId)
+    if (!channel || channel.channel_pts >= pts) return false
+    const stall = this.stalls.get(chatId)
+    this.stalls.set(chatId, { ...stall, to: Math.max(stall?.to ?? 0, pts) })
+    this.markDirty(chatId, false)
+    return true
   }
 
   private async reconcile(): Promise<void> {
     // Disconnected: every request would fail. The session manager rebuilds the
     // client (and this syncer with it); nothing to do here meanwhile.
     if (this.stopped || Date.now() < this.pausedUntil || !this.client.connected) return
-    await this.guard('reconcile', () => this.syncDialogs(RECONCILE_DIALOGS))
+    const full = ++this.reconciles % FULL_RECONCILE_EVERY === 0
+    await this.guard('reconcile', () => this.syncDialogs(full ? { skipUnchanged: true } : { limit: RECONCILE_DIALOGS }))
     void this.runBackfill()
   }
 

@@ -442,6 +442,14 @@ export class SyncStore {
       WHERE session_id = ${this.sessionId} AND chat_id = ${chatId}`)
   }
 
+  /** How far each chat is known to reach: its newest message and, for a channel, its pts. */
+  async chatPositions(): Promise<Map<string, { top: number, pts: number }>> {
+    const rows = await this.sql<{ chat_id: string, top: string, pts: number }[]>`
+      SELECT chat_id, COALESCE(top_message_id, 0)::text AS top, COALESCE(channel_pts, 0) AS pts
+      FROM chats WHERE session_id = ${this.sessionId}`
+    return new Map(rows.map(row => [row.chat_id, { top: Number(row.top), pts: row.pts }]))
+  }
+
   async setGap(chatId: string): Promise<void> {
     await this.write(() => this.sql`
       UPDATE chats SET gap_since = COALESCE(gap_since, now())
