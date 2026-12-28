@@ -1,0 +1,186 @@
+/**
+ * Channels Telegram does not push to a session: the dialog list says how far
+ * each one is, and one that is behind is fetched by its difference, wherever it
+ * sits in the list. The real syncer and store, with a fake Telegram.
+ *
+ *   pnpm test:telegram-lag
+ *
+ * Needs TEST_DATABASE_URL, a role that may CREATE DATABASE; skipped without it.
+ */
+import { after, afterEach, before, beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
+import postgres from 'postgres'
+import { SessionSync } from '../../telegram-bridge/src/sync/syncer.ts'
+import { connect, ensureBridgeSchema, migrate } from '../../telegram-bridge/src/db.ts'
+
+const url = process.env.TEST_DATABASE_URL
+const options = { skip: url ? false : 'TEST_DATABASE_URL is not set' }
+
+// teleproto is the bridge's dependency, not the web app's.
+const { Api, helpers } = createRequire(new URL('../../telegram-bridge/package.json', import.meta.url))('teleproto')
+const long = value => helpers.returnBigInt(String(value))
+const chatOf = channel => String(-1000000000000 - channel)
+const now = Math.floor(Date.now() / 1000)
+
+const channelEntity = id => new Api.Channel({
+  id: long(id), title: 'c', accessHash: long(9), photo: new Api.ChatPhotoEmpty(), date: 1, megagroup: true,
+})
+const peerOf = id => new Api.PeerChannel({ channelId: long(id) })
+const message = (peerId, id) => new Api.Message({ id, peerId, date: now, message: 'm' })
+const range = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i)
+
+const name = `telegram_lag_${randomUUID().slice(0, 8)}`
+let admin, sql, id, sync, server
+
+before(async () => {
+  if (!url) return
+  admin = postgres(url, { max: 1, onnotice: () => {} })
+  await admin`CREATE DATABASE ${admin(name)}`
+  const target = new URL(url)
+  target.pathname = `/${name}`
+  sql = connect(target.href)
+  await ensureBridgeSchema(sql)
+  await migrate(sql)
+})
+
+after(async () => {
+  await sql?.end({ timeout: 5 })
+  if (admin) {
+    await admin`DROP DATABASE IF EXISTS ${admin(name)} WITH (FORCE)`
+    await admin.end({ timeout: 5 })
+  }
+})
+
+/** Message n of a channel is its pts n, so a channel stands at `top` in both. */
+beforeEach(async () => {
+  if (!url) return
+  id = randomUUID()
+  await sql`INSERT INTO sessions ${sql({ id, name: id, api_key_hash: id })}`
+  server = {
+    channels: [], // [id, top], most recent first
+    groups: [],
+    history: (peer, minId, top) => range(minId + 1, top),
+    difference: (channel, pts, top) => pts >= top
+      ? new Api.updates.ChannelDifferenceEmpty({ final: true, pts, timeout: 30 })
+      : new Api.updates.ChannelDifference({
+          final: true, pts: top, timeout: 30, otherUpdates: [], chats: [channelEntity(channel)], users: [],
+          newMessages: range(pts + 1, top).map(n => message(peerOf(channel), n)),
+        }),
+    asked: [],
+  }
+  const topOf = channel => server.channels.find(([n]) => n === channel)[1]
+  const client = {
+    connected: true,
+    async* iterDialogs({ limit = Infinity } = {}) {
+      const list = [
+        ...server.groups.map(([n, top]) => {
+          const peer = new Api.PeerChat({ chatId: long(n) })
+          return {
+            entity: new Api.Chat({ id: long(n), title: 'g', photo: new Api.ChatPhotoEmpty(), participantsCount: 2, date: 1, version: 1 }),
+            message: message(peer, top), dialog: { topMessage: top },
+          }
+        }),
+        ...server.channels.map(([n, top]) => ({
+          entity: channelEntity(n), message: message(peerOf(n), top), dialog: { topMessage: top, pts: top },
+        })),
+      ]
+      for (const dialog of list.slice(0, limit)) yield { ...dialog, date: now, unreadCount: 0, archived: false }
+    },
+    async channelDifference(request) {
+      const channel = Number(request.channel.channelId)
+      server.asked.push(channel)
+      return server.difference(channel, request.pts, topOf(channel))
+    },
+    async invoke(request) {
+      assert.ok(request instanceof Api.messages.GetHistory, request.className)
+      const channel = request.peer instanceof Api.InputPeerChannel
+      const n = Number(channel ? request.peer.channelId : request.peer.chatId)
+      const peer = channel ? peerOf(n) : new Api.PeerChat({ chatId: long(n) })
+      const top = channel ? topOf(n) : server.groups.find(([g]) => g === n)[1]
+      const messages = server.history(peer, request.minId, top).map(m => message(peer, m)).reverse()
+      return new Api.messages.Messages({ messages, topics: [], chats: [], users: [] })
+    },
+  }
+  sync = new SessionSync(client, sql, id, '1', { pageDelayMs: 0, days: 3650, maxPerChat: 0, includeBroadcast: false })
+  // Older history is not what these are about.
+  sync.runBackfill = async () => {}
+})
+
+afterEach(() => { if (sync) sync.stopped = true })
+
+/** One pass of the dialog list, and the catch-ups it started. */
+async function pass(times = 1) {
+  for (let i = 0; i < times; i++) {
+    await sync.reconcile()
+    await sync.catchUpRun
+  }
+}
+const stored = async chat => (await sql`
+  SELECT message_id::int AS id FROM messages WHERE session_id = ${id} AND chat_id = ${chat} ORDER BY 1`).map(row => row.id)
+const chatState = async (chat) => {
+  const [row] = await sql`SELECT channel_pts, gap_since, updated_at FROM chats WHERE session_id = ${id} AND chat_id = ${chat}`
+  return row
+}
+
+test('a group whose history comes back empty gets every message, not only the newest', options, async () => {
+  server.channels = [[1, 10]]
+  server.history = () => []
+  await pass()
+  assert.deepEqual(await stored(chatOf(1)), [10])
+  server.channels = [[1, 15]]
+  await pass()
+  assert.deepEqual(await stored(chatOf(1)), range(10, 15))
+  assert.equal((await chatState(chatOf(1))).channel_pts, 15)
+  assert.equal((await chatState(chatOf(1))).gap_since, null)
+})
+
+test('a channel that is not behind is not asked about', options, async () => {
+  server.channels = [[1, 10]]
+  await pass(3)
+  assert.deepEqual(server.asked, [])
+})
+
+test('one with updates still queued is left to them', options, async () => {
+  server.channels = [[1, 10]]
+  await pass()
+  sync.queuedPerChannel.set(chatOf(1), 1)
+  server.channels = [[1, 12]]
+  await pass()
+  assert.deepEqual(server.asked, [])
+})
+
+test('told "nothing new" all the same, it takes the messages from history and records a gap', options, async () => {
+  server.channels = [[1, 10]]
+  await pass()
+  server.channels = [[1, 14]]
+  server.difference = (channel, pts) => new Api.updates.ChannelDifferenceEmpty({ final: true, pts, timeout: 30 })
+  await pass()
+  assert.deepEqual(await stored(chatOf(1)), range(10, 14))
+  assert.equal((await chatState(chatOf(1))).channel_pts, 14)
+  assert.notEqual((await chatState(chatOf(1))).gap_since, null)
+})
+
+test('a basic group is still filled forward from history', options, async () => {
+  server.groups = [[5, 10]]
+  await pass()
+  server.groups = [[5, 13]]
+  await pass()
+  assert.deepEqual(await stored('-5'), range(10, 13))
+})
+
+test('a channel far down the list is caught up within the hour, and unchanged ones are not rewritten', options, async () => {
+  const quiet = range(1, 129).map(n => [n, 10])
+  server.channels = [...quiet, [130, 10]]
+  await sync.syncDialogs()
+  const before = await chatState(chatOf(120))
+
+  server.channels = [...quiet, [130, 13]]
+  await pass(5)
+  assert.deepEqual(await stored(chatOf(130)), [10])
+  await pass()
+  assert.deepEqual(await stored(chatOf(130)), range(10, 13))
+  assert.deepEqual(server.asked, [130])
+  assert.deepEqual(await chatState(chatOf(120)), before)
+})
