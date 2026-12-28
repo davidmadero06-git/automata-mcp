@@ -35,49 +35,26 @@ export interface ChannelStall {
  *   channel stands, tell teleproto to carry on from there, and tell the syncer
  *   (`onChannelStall`), which fetches what was jumped over.
  *
- * It also tells the syncer which channels Telegram gave up on. A common
- * difference can answer `updateChannelTooLong` for a channel: Telegram has more
- * for it than it will list. Up to 1.229.0 teleproto dispatched that update;
- * since 1.229.1 it keeps it and fetches the channel itself — from the channel's
- * *current* pts when it saw no update for it in this process, so what was missed
- * (edits and deletions above all) is dropped without a word. We hold a pts for
- * every tracked channel (`chats.channel_pts`), so the notice is read here, off
- * the answer, and the syncer's own catch-up fetches from there.
- *
  * Rests on teleproto fetching differences through `client.invoke`;
- * `pnpm test:telegram-stalled` and `pnpm test:telegram-updates` run the real
- * client and fail if a bump changes that.
+ * `pnpm test:telegram-stalled` runs the real client and fails if a bump changes that.
  */
 export class BridgeClient extends TelegramClient {
   /** Called before teleproto moves on, so updates after the jump find the channel marked. Must not throw. */
   onChannelStall: ((stall: ChannelStall) => void) | undefined
-  /** Called before teleproto acts on the difference that carried the notice. */
-  onChannelTooLong: ((update: Api.UpdateChannelTooLong) => void) | undefined
   differenceDeadlineMs = DIFFERENCE_DEADLINE_MS
   private readonly emptyAnswers = new Map<string, { pts: number, count: number }>()
 
-  override async invoke<R extends Api.AnyRequest>(request: R, dcId?: number, options?: Api.ApiCallOptions): Promise<R['__response']> {
+  override async invoke<R extends Api.AnyRequest>(request: R, dcId?: number): Promise<R['__response']> {
     if (request instanceof Api.updates.GetChannelDifference) {
       return await this.unstick(request, await this.channelDifference(request)) as R['__response']
     }
-    if (request instanceof Api.updates.GetDifference) {
-      const answer = await this.bounded(request)
-      this.reportTooLong(answer)
-      return answer as R['__response']
-    }
-    return await super.invoke(request, dcId, options)
+    if (request instanceof Api.updates.GetDifference) return await this.bounded(request)
+    return await super.invoke(request, dcId)
   }
 
   /** A channel's difference for our own catch-up: bounded, and answered as Telegram answered it. */
   async channelDifference(request: Api.updates.GetChannelDifference): Promise<Api.updates.TypeChannelDifference> {
     return await this.bounded(request)
-  }
-
-  private reportTooLong(answer: Api.updates.TypeDifference): void {
-    if (!(answer instanceof Api.updates.Difference || answer instanceof Api.updates.DifferenceSlice)) return
-    for (const update of answer.otherUpdates) {
-      if (update instanceof Api.UpdateChannelTooLong) this.onChannelTooLong?.(update)
-    }
   }
 
   private async bounded<R extends Api.AnyRequest>(request: R): Promise<R['__response']> {
