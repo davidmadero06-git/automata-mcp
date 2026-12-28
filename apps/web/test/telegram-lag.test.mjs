@@ -1,7 +1,8 @@
 /**
  * Channels Telegram does not push to a session: the dialog list says how far
  * each one is, and one that is behind is fetched by its difference, wherever it
- * sits in the list. The real syncer and store, with a fake Telegram.
+ * sits in the list. One the list leaves out is asked about by name. The real
+ * syncer and store, with a fake Telegram.
  *
  *   pnpm test:telegram-lag
  *
@@ -24,8 +25,8 @@ const long = value => helpers.returnBigInt(String(value))
 const chatOf = channel => String(-1000000000000 - channel)
 const now = Math.floor(Date.now() / 1000)
 
-const channelEntity = id => new Api.Channel({
-  id: long(id), title: 'c', accessHash: long(9), photo: new Api.ChatPhotoEmpty(), date: 1, megagroup: true,
+const channelEntity = (id, fields = {}) => new Api.Channel({
+  id: long(id), title: 'c', accessHash: long(9), photo: new Api.ChatPhotoEmpty(), date: 1, megagroup: true, ...fields,
 })
 const peerOf = id => new Api.PeerChannel({ channelId: long(id) })
 const message = (peerId, id) => new Api.Message({ id, peerId, date: now, message: 'm' })
@@ -61,6 +62,10 @@ beforeEach(async () => {
   server = {
     channels: [], // [id, top], most recent first
     groups: [],
+    unlisted: new Set(), // in the account, not in its dialog list
+    left: new Set(),
+    forbidden: new Set(), // fail any request naming them
+    peerRequests: [],
     history: (peer, minId, top) => range(minId + 1, top),
     difference: (channel, pts, top) => pts >= top
       ? new Api.updates.ChannelDifferenceEmpty({ final: true, pts, timeout: 30 })
@@ -82,7 +87,7 @@ beforeEach(async () => {
             message: message(peer, top), dialog: { topMessage: top },
           }
         }),
-        ...server.channels.map(([n, top]) => ({
+        ...server.channels.filter(([n]) => !server.unlisted.has(n)).map(([n, top]) => ({
           entity: channelEntity(n), message: message(peerOf(n), top), dialog: { topMessage: top, pts: top },
         })),
       ]
@@ -94,6 +99,18 @@ beforeEach(async () => {
       return server.difference(channel, request.pts, topOf(channel))
     },
     async invoke(request) {
+      if (request instanceof Api.messages.GetPeerDialogs) {
+        const ids = request.peers.map(peer => Number(peer.channelId))
+        server.peerRequests.push(ids)
+        if (ids.some(n => server.forbidden.has(n))) throw Object.assign(new Error('CHANNEL_PRIVATE'), { errorMessage: 'CHANNEL_PRIVATE' })
+        return new Api.messages.PeerDialogs({
+          dialogs: ids.map(n => new Api.Dialog({
+            peer: peerOf(n), topMessage: topOf(n), pts: topOf(n), readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0,
+            unreadMentionsCount: 0, unreadReactionsCount: 0, notifySettings: new Api.PeerNotifySettings({}),
+          })),
+          messages: [], users: [], chats: ids.map(n => channelEntity(n, { left: server.left.has(n) })),
+        })
+      }
       assert.ok(request instanceof Api.messages.GetHistory, request.className)
       const channel = request.peer instanceof Api.InputPeerChannel
       const n = Number(channel ? request.peer.channelId : request.peer.chatId)
@@ -183,4 +200,72 @@ test('a channel far down the list is caught up within the hour, and unchanged on
   assert.deepEqual(await stored(chatOf(130)), range(10, 13))
   assert.deepEqual(server.asked, [130])
   assert.deepEqual(await chatState(chatOf(120)), before)
+})
+
+/** Channels 1 to `count` are synced at 10, then `unlisted` drop out of the dialog list. */
+async function dropFromList(count, unlisted) {
+  server.channels = range(1, count).map(n => [n, 10])
+  await sync.syncDialogs()
+  server.unlisted = new Set(unlisted)
+}
+const moveTo = (top, ...channels) => {
+  server.channels = server.channels.map(([n, was]) => [n, channels.includes(n) ? top : was])
+}
+
+test('a channel the dialog list leaves out is caught up within the hour', options, async () => {
+  await dropFromList(3, [2, 3])
+  moveTo(14, 2)
+  await pass(5)
+  assert.deepEqual(server.peerRequests, [])
+  await pass()
+  assert.deepEqual(server.peerRequests.map(ids => ids.toSorted()), [[2, 3]])
+  assert.deepEqual(await stored(chatOf(2)), range(10, 14))
+  assert.equal((await chatState(chatOf(2))).channel_pts, 14)
+  assert.equal((await chatState(chatOf(2))).gap_since, null)
+  assert.deepEqual(server.asked, [2])
+})
+
+test('one the account has left is marked so, not fetched, and not asked about again', options, async () => {
+  await dropFromList(2, [2])
+  server.left.add(2)
+  moveTo(14, 2)
+  await pass(12)
+  assert.deepEqual(server.peerRequests, [[2]])
+  assert.deepEqual(server.asked, [])
+  assert.deepEqual(await stored(chatOf(2)), [10])
+  const [row] = await sql`SELECT is_member FROM chats WHERE session_id = ${id} AND chat_id = ${chatOf(2)}`
+  assert.equal(row.is_member, false)
+})
+
+test('one inaccessible channel does not keep the others from being caught up', options, async () => {
+  await dropFromList(6, range(2, 6))
+  server.forbidden.add(4)
+  moveTo(13, 2, 3, 5, 6)
+  await pass(6)
+  for (const n of [2, 3, 5, 6]) assert.deepEqual(await stored(chatOf(n)), range(10, 13))
+  assert.equal((await chatState(chatOf(4))).channel_pts, null)
+  server.peerRequests = []
+  await pass(6)
+  assert.equal(server.peerRequests.length, 1)
+  assert.ok(!server.peerRequests[0].includes(4))
+})
+
+test('they are asked about at most 100 at a time', options, async () => {
+  await dropFromList(130, range(1, 130))
+  await pass(6)
+  assert.deepEqual(server.peerRequests.map(ids => ids.length), [100, 30])
+  assert.deepEqual(server.peerRequests.flat().toSorted((a, b) => a - b), range(1, 130))
+  assert.deepEqual(server.asked, [])
+})
+
+test('a list that failed half way says nothing about what it did not list', options, async () => {
+  await dropFromList(2, [2])
+  const whole = sync.client.iterDialogs
+  await pass(5)
+  sync.client.iterDialogs = async function* () {
+    yield* whole({ limit: 1 })
+    throw new Error('TIMEOUT')
+  }
+  await pass()
+  assert.deepEqual(server.peerRequests, [])
 })
