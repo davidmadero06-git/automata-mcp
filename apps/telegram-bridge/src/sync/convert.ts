@@ -26,6 +26,8 @@ export interface ChatRow {
   migrated_to: string | null
   /** When this account joined a channel or supergroup. NULL for other chats, and when the entity does not say. */
   joined_at: Date | null
+  /** Whether this account is in the channel or supergroup. NULL for other chats, and when the entity does not say. */
+  is_member: boolean | null
 }
 
 export interface UserRow {
@@ -130,6 +132,7 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       participant_count: null,
       migrated_to: null,
       joined_at: null,
+      is_member: null,
     }
   }
   if (entity instanceof Api.Chat || entity instanceof Api.ChatForbidden) {
@@ -146,6 +149,7 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       participant_count: entity instanceof Api.Chat ? entity.participantsCount ?? null : null,
       migrated_to: migratedTo,
       joined_at: null,
+      is_member: null,
     }
   }
   if (entity instanceof Api.Channel || entity instanceof Api.ChannelForbidden) {
@@ -161,6 +165,8 @@ export function chatRow(entity: unknown): ChatRow | undefined {
       migrated_to: null,
       // A `min` entity does not carry it; for a channel one is not in, it is the creation date.
       joined_at: channel && !channel.min && !channel.left ? new Date(channel.date * 1000) : null,
+      // `ChannelForbidden`: removed, or it went private without this account.
+      is_member: !channel ? false : channel.min ? null : !channel.left,
     }
   }
   return undefined

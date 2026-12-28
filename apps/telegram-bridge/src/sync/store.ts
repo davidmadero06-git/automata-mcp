@@ -199,6 +199,10 @@ export class SyncStore {
         participant_count = COALESCE(EXCLUDED.participant_count, chats.participant_count),
         migrated_to = COALESCE(EXCLUDED.migrated_to, chats.migrated_to),
         joined_at = COALESCE(EXCLUDED.joined_at, chats.joined_at),
+        is_member = COALESCE(EXCLUDED.is_member, chats.is_member),
+        -- Back in: what happened while away was not followed.
+        gap_since = CASE WHEN chats.is_member = false AND EXCLUDED.is_member
+          THEN COALESCE(chats.gap_since, now()) ELSE chats.gap_since END,
         updated_at = now()`
   }
 
@@ -543,11 +547,16 @@ export class SyncStore {
     })
   }
 
-  /** Every channel that can be caught up, most recently active first. */
+  /**
+   * Every channel to catch up on connect, most recently active first. Not one
+   * the account has left: a public one would still answer, and its new messages
+   * are no longer this account's. One Telegram sends an update for is still
+   * caught up (`channelForCatchUp`), whatever is stored here.
+   */
   async channelsForCatchUp(): Promise<TrackedChannel[]> {
     return await this.sql<TrackedChannel[]>`
       SELECT chat_id, access_hash, channel_pts FROM chats
-      WHERE ${this.catchUpEligible()}
+      WHERE ${this.catchUpEligible()} AND is_member IS NOT FALSE
       ORDER BY last_message_at DESC NULLS LAST`
   }
 
@@ -745,6 +754,7 @@ function mergeChats(rows: ChatRow[]): ChatRow[] {
     participant_count: row.participant_count ?? prev.participant_count,
     migrated_to: row.migrated_to ?? prev.migrated_to,
     joined_at: row.joined_at ?? prev.joined_at,
+    is_member: row.is_member ?? prev.is_member,
   }))
 }
 
