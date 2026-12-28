@@ -25,7 +25,8 @@ import { type BackfillChat, type BackfillStop, type ChatOp, SyncStore, type Trac
  *              This is what covers channels Telegram does not push to this
  *              session. One whose pts is past ours goes through catch-up (see
  *              `behind`); any other chat whose top message is newer than what we
- *              hold is filled forward from history.
+ *              hold is filled forward from history. Channels a whole pass did not
+ *              list are asked about by name (see `checkUnlisted`).
  *   backfill   Older history, newest chat first, one page at a time, bounded by
  *              the configured caps and paused on flood waits. Nothing older than
  *              `days` is stored from it, nor from the dialog list: `days` is a
@@ -873,19 +874,22 @@ export class SessionSync {
    * `limit`: only the most recent dialogs. `skipUnchanged`: past the first
    * RECONCILE_DIALOGS, a chat where nothing is new is not written at all, so
    * reading a long list again costs no more than what changed in it.
+   * Answers the chats it listed, or nothing when it did not get to the end.
    */
-  private async syncDialogs({ limit, skipUnchanged = false }: { limit?: number, skipUnchanged?: boolean } = {}): Promise<void> {
-    if (this.syncingDialogs) return
+  private async syncDialogs({ limit, skipUnchanged = false }: { limit?: number, skipUnchanged?: boolean } = {}): Promise<Set<string> | undefined> {
+    if (this.syncingDialogs) return undefined
     this.syncingDialogs = true
+    const listed = new Set<string>()
     let seen = 0
     let behind = 0
     try {
       const known = skipUnchanged ? await this.store.chatPositions() : undefined
       for await (const dialog of this.client.iterDialogs(limit ? { limit } : {})) {
-        if (this.stopped) return
+        if (this.stopped) return undefined
         const entity = dialog.entity
         const row = entity ? chatRow(entity) : undefined
         if (!row) continue
+        listed.add(row.chat_id)
 
         const { topMessage, pts } = dialog.dialog
         const held = ++seen > RECONCILE_DIALOGS ? known?.get(row.chat_id) : undefined
@@ -913,6 +917,7 @@ export class SessionSync {
           await this.fillForward(row.chat_id, storedMax)
         }
       }
+      return listed
     }
     finally {
       this.syncingDialogs = false
@@ -923,7 +928,7 @@ export class SessionSync {
   }
 
   /**
-   * Whether a channel's stored pts is short of `pts`, where the dialog list says
+   * Whether a channel's stored pts is short of `pts`, where its dialog says
    * Telegram stands. If so it is handed to catch-up, and nothing of it may be
    * stored here: for some accounts Telegram neither pushes a group's messages nor
    * returns any from its history, so storing the newest one and filling forward
@@ -948,8 +953,79 @@ export class SessionSync {
     // client (and this syncer with it); nothing to do here meanwhile.
     if (this.stopped || Date.now() < this.pausedUntil || !this.client.connected) return
     const full = ++this.reconciles % FULL_RECONCILE_EVERY === 0
-    await this.guard('reconcile', () => this.syncDialogs(full ? { skipUnchanged: true } : { limit: RECONCILE_DIALOGS }))
+    await this.guard('reconcile', async () => {
+      const listed = await this.syncDialogs(full ? { skipUnchanged: true } : { limit: RECONCILE_DIALOGS })
+      if (full && listed) await this.checkUnlisted(listed)
+    })
     void this.runBackfill()
+  }
+
+  /**
+   * Tracked channels the whole dialog list did not have. For some accounts it
+   * leaves out channels in active use, and Telegram does not push those either, so
+   * only a restart caught them up. Asked for by name, each answers where it stands
+   * and whether this account is still in it: one it has left is marked so, one
+   * that is behind goes through catch-up like any other (`behind`).
+   */
+  private async checkUnlisted(listed: ReadonlySet<string>): Promise<void> {
+    const channels = (await this.store.channelsForCatchUp()).filter(channel => !listed.has(channel.chat_id))
+    if (channels.length === 0) return
+    const found = { answered: 0, left: 0, inaccessible: 0, behind: 0 }
+    // Batches still to ask about, next one last.
+    const batches: TrackedChannel[][] = []
+    for (let i = 0; i < channels.length; i += PAGE) batches.unshift(channels.slice(i, i + PAGE))
+
+    try {
+      for (let batch = batches.pop(); batch && !this.stopped; batch = batches.pop()) {
+        try {
+          await this.checkChannels(batch, found)
+        }
+        catch (error) {
+          if (!INACCESSIBLE.has(describeError(error))) throw error
+          // One such channel fails the whole request: halve until it is alone.
+          if (batch.length > 1) {
+            const half = Math.ceil(batch.length / 2)
+            batches.push(batch.slice(half), batch.slice(0, half))
+          }
+          else {
+            // As in `catchUpChannel`: no longer tracked, until it is listed again.
+            await this.store.setChannelPts(batch[0]!.chat_id, null, true)
+            found.inaccessible++
+          }
+        }
+        if (batches.length > 0) await sleep(CHANNEL_CATCHUP_DELAY_MS)
+      }
+    }
+    finally {
+      console.info(
+        `[sync] ${this.sessionId}: ${channels.length} tracked channels are not in the dialog list; asked about them: `
+        + `${found.answered} answered, ${found.left} left, ${found.inaccessible} inaccessible, ${found.behind} behind`,
+      )
+    }
+  }
+
+  private async checkChannels(
+    channels: TrackedChannel[],
+    found: { answered: number, left: number, behind: number },
+  ): Promise<void> {
+    const answer = await this.client.invoke(new Api.messages.GetPeerDialogs({
+      // teleproto wraps each in the InputDialogPeer the request takes.
+      peers: channels.map(channel => inputPeerFor(channel.chat_id, channel.access_hash)!),
+    }))
+    const left = chatsOf(answer.chats).filter(row => row.is_member === false)
+    await this.store.refreshKnownChats(left)
+    const gone = new Set(left.map(row => row.chat_id))
+    const held = new Map(channels.map(channel => [channel.chat_id, channel.channel_pts]))
+
+    for (const dialog of answer.dialogs) {
+      if (!(dialog instanceof Api.Dialog)) continue
+      const chatId = markedId(dialog.peer)
+      const pts = held.get(chatId)
+      if (pts === undefined) continue
+      found.answered++
+      if (gone.has(chatId)) found.left++
+      else if (dialog.pts !== undefined && dialog.pts > pts && await this.behind(chatId, dialog.pts)) found.behind++
+    }
   }
 
   /** Messages newer than `minId`, newest first, until they meet what we already hold. */
