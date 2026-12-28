@@ -154,7 +154,7 @@ interface PairingFlow {
 
 interface Runtime {
   id: string
-  client?: TelegramClient
+  client?: BridgeClient
   sync?: SessionSync
   /** The last probe of the client answered. */
   healthy: boolean
@@ -1252,9 +1252,10 @@ export class SessionManager {
   }
 
   /**
-   * Whether the running client is past saving: teleproto gave up reconnecting it
-   * (its sender is `dead`, and stays so — teleproto never tries again), or it has
-   * not answered for STALLED_AFTER_MS. Called after `probe`, which has already
+   * Whether the running client is past saving: its sender is `dead` (and stays
+   * so — teleproto never tries again), or it has not answered for
+   * STALLED_AFTER_MS. The second is the usual one: teleproto keeps reconnecting
+   * a dropped connection for ever (`reconnectRetries`). Called after `probe`, which has already
    * routed a revocation to `markRevoked`; a revoked session never gets here.
    */
   private stalled(rt: Runtime): boolean {
@@ -1407,6 +1408,10 @@ export class SessionManager {
     return new BridgeClient(session, apiId, apiHash, {
       connectionRetries: 5,
       autoReconnect: true,
+      // One update at a time. Otherwise the first after a connect waits on
+      // teleproto's own setup and lands behind the ones after it, so a deletion
+      // could be applied before the message it deletes. The handler only queues.
+      sequentialUpdates: true,
       floodSleepThreshold: 60,
       testServers: this.config.testServers,
       baseLogger: logger,

@@ -138,6 +138,17 @@ test('a channel difference that is never answered is asked for again', async () 
   assert.equal(chat(1).gaps, 0)
 })
 
+test('channels that are never answered do not stop the others', async () => {
+  // teleproto >= 1.237 fetches at most two channels at once, and these hold both
+  // places again on every retry (sanyok12345/teleproto#63).
+  const { send, chat } = start({ difference: (channel, pts) => channel <= 2 ? never() : everything(12)(channel, pts) })
+  for (const channel of [1, 2, 3, 4]) {
+    send(channel, 10)
+    send(channel, 12) // 11 never came
+  }
+  await until(() => has(chat(3), 10, 12) && has(chat(4), 10, 12), 'the channels Telegram does answer for')
+})
+
 test('a channel told "nothing new" while Telegram is ahead gets its messages, and a gap on record', async () => {
   const { send, chat, server } = start({ difference: (channel, pts) => empty(pts) })
   send(1, 10)
