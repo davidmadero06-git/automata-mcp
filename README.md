@@ -204,6 +204,7 @@ Automata has 40 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `send-whatsapp-poll` | Send a poll (**write**) |
 | | `send-whatsapp-location` | Send a map pin (**write**) |
 | | `list-whatsapp-labels` | List WhatsApp Business labels |
+| | `get-whatsapp-chat-labels` | List the labels assigned to chats |
 | | `edit-whatsapp-label` | Create, rename, recolor or delete labels (**write**, opt-in) |
 | | `label-whatsapp-chat` | Add or remove a chat label (**write**, opt-in) |
 | | `mark-whatsapp-read` | Mark received messages as read (**write**, opt-in) |
