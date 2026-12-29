@@ -203,6 +203,9 @@ Automata has 40 MCP tools; a connection only exposes the tools for its kind. Ful
 | | `send-whatsapp-reaction` | React to a message with an emoji, or remove the reaction (**write**) |
 | | `send-whatsapp-poll` | Send a poll (**write**) |
 | | `send-whatsapp-location` | Send a map pin (**write**) |
+| | `list-whatsapp-labels` | List WhatsApp Business labels |
+| | `edit-whatsapp-label` | Create, rename, recolor or delete labels (**write**, opt-in) |
+| | `label-whatsapp-chat` | Add or remove a chat label (**write**, opt-in) |
 | | `mark-whatsapp-read` | Mark received messages as read (**write**, opt-in) |
 | Telegram | `get-telegram-status` | Whether the account is linked and online, and sync progress |
 | | `list-telegram-chats` | Synced chats in scope: private chats, groups, supergroups, channels |

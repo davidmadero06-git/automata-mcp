@@ -189,6 +189,9 @@ comes back.
 | `send-whatsapp-poll` | WhatsApp | **write** | Send a poll (2–10 options, `selectableCount` 0 = any number) to the same recipients as `send-text-message`; votes are end-to-end encrypted and cannot be read back |
 | `send-whatsapp-location` | WhatsApp | **write** | Send a map pin (latitude, longitude, name, address) to the same recipients as `send-text-message` |
 | `mark-whatsapp-read` | WhatsApp | **write**, **opt-in** | Send read receipts (blue ticks) for received messages by `jid` and message ids from `read-messages`; messages the account sent are skipped; never included in "All actions", ticked separately |
+| `list-whatsapp-labels` | WhatsApp | read | The labels of a WhatsApp Business account, with id and color |
+| `edit-whatsapp-label` | WhatsApp | **write**, **opt-in** | Create, rename, recolor or delete a label; applies to the whole account. Needs a WhatsApp server with `/label/editLabel` |
+| `label-whatsapp-chat` | WhatsApp | **write**, **opt-in** | Add a label to a chat in the token's scope, or remove it |
 | `get-telegram-status` | Telegram | read | Whether the account is linked and online, who it is signed in as, and how far sync has got |
 | `list-telegram-chats` | Telegram | read | Synced chats in scope — private, groups, supergroups, channels — most recently active first, with the `chatId` other tools take; 1–200 per page (default 100) |
 | `read-telegram-messages` | Telegram | read | One chat, newest first, with the same paging envelope as `read-messages`; optional forum `topicId`; says when older history was never synced; same `cursor` / `after` as `read-messages` |
