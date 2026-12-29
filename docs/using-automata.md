@@ -190,6 +190,7 @@ comes back.
 | `send-whatsapp-location` | WhatsApp | **write** | Send a map pin (latitude, longitude, name, address) to the same recipients as `send-text-message` |
 | `mark-whatsapp-read` | WhatsApp | **write**, **opt-in** | Send read receipts (blue ticks) for received messages by `jid` and message ids from `read-messages`; messages the account sent are skipped; never included in "All actions", ticked separately |
 | `list-whatsapp-labels` | WhatsApp | read | The labels of a WhatsApp Business account, with id and color |
+| `get-whatsapp-chat-labels` | WhatsApp | read | The labels recorded on chats in the token's scope. Needs a WhatsApp server with `/label/findChatLabels` |
 | `edit-whatsapp-label` | WhatsApp | **write**, **opt-in** | Create, rename, recolor or delete a label; applies to the whole account. Needs a WhatsApp server with `/label/editLabel` |
 | `label-whatsapp-chat` | WhatsApp | **write**, **opt-in** | Add a label to a chat in the token's scope, or remove it |
 | `get-telegram-status` | Telegram | read | Whether the account is linked and online, who it is signed in as, and how far sync has got |
